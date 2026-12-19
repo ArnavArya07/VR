@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pocket VR Workstation</title>
+<meta name="claude:search" content="A free phone-based VR workstation for cheap cardboard-style headsets. It shows your rear camera as passthrough in split-screen stereo with floating head-tracked windows: clock, demo market charts, a video player and a sketch pad, controlled by looking at buttons. Similar to a Meta Quest or Vision Pro style mixed-reality desk.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;background:#0b0f17;overflow:auto}
+h1{margin:0;font-size:26px}p{margin:0;max-width:460px;color:#b8c2d6;font-size:15px;line-height:1.45}
+button,label.b{background:#4f8cff;color:#fff;border:0;border-radius:12px;padding:14px 26px;font-size:17px;display:inline-block}
+label.b{background:#26324a}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}
+</style></head><body>
+<div id="start">
+<h1>🥽 Pocket VR Workstation</h1>
+<p>Put your phone in a VR Box-style headset, landscape. Your camera becomes passthrough and floating windows hang in the room around you. Look at a button for about a second to press it.</p>
+<label class="b">Optional: pick a video for the player<input id="file" type="file" accept="video/*" hidden></label>
+<p id="fn"></p>
+<button id="go">Enter workspace</button>
+<p id="msg"></p>
+</div>
+<canvas id="cv" hidden></canvas>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d');
+let W,H,D=1;
+function rs(){D=Math.min(devicePixelRatio||1,2);W=cv.width=innerWidth*D;H=cv.height=innerHeight*D}
+addEventListener('resize',rs);rs();
+const R=Math.PI/180,wrap=a=>((a+540)%360)-180;
+let rawYaw=0,devPitch=0,off=0,mx=0,my=0,gotOri=false,pass=true,camOK=false;
+let yaw=0,pitch=0;
+const vid=document.createElement('video');vid.playsInline=true;vid.muted=true;
+const mv=document.createElement('video');mv.playsInline=true;mv.loop=true;
+let hasMedia=false;
+$('file').onchange=e=>{const f=e.target.files[0];if(f){mv.src=URL.createObjectURL(f);hasMedia=true;$('fn').textContent='Loaded: '+f.name}};
+
+function onOri(e){
+  if(e.alpha==null||e.beta==null)return;
+  const Z=e.alpha*R,X=e.beta*R,Y=e.gamma*R;
+  const sZ=Math.sin(Z),cZ=Math.cos(Z),sX=Math.sin(X),cX=Math.cos(X),sY=Math.sin(Y),cY=Math.cos(Y);
+  const rA=-cZ*sY-sZ*sX*cY, rB=-sZ*sY+cZ*sX*cY, up=cX*cY;
+  rawYaw=Math.atan2(rA,rB)/R;
+  devPitch=Math.asin(Math.max(-1,Math.min(1,up)))/R;
+  if(!gotOri){gotOri=true;off=rawYaw}
+}
+let dragging=false,lx=0,ly=0;
+cv.onpointerdown=e=>{dragging=true;lx=e.clientX;ly=e.clientY};
+cv.onpointerup=()=>dragging=false;
+cv.onpointermove=e=>{if(dragging&&!gotOri){mx+=(e.clientX-lx)*.2;my-=(e.clientY-ly)*.2;lx=e.clientX;ly=e.clientY}};
+
+// ---------- panels ----------
+const G={hov:null,key:null,t:0};
+const tick=[{n:'NIFTY 50',v:24500,s:40},{n:'BTC/USD',v:98000,s:600},{n:'GOLD',v:2650,s:9},{n:'AAPL',v:245,s:2}];
+tick.forEach(t=>{t.d=[];let v=t.v;for(let i=0;i<90;i++){v+=(Math.random()-.5)*t.s;t.d.push(v)}});
+let ti=0;
+setInterval(()=>tick.forEach(t=>{const l=t.d[t.d.length-1];t.d.push(l+(Math.random()-.5)*t.s);t.d.shift()}),700);
+let pen=false;const sk=document.createElement('canvas');sk.width=340;sk.height=200;
+const sx=sk.getContext('2d');sx.fillStyle='#fff';sx.fillRect(0,0,340,200);
+let penCol='#e11d48';const cols=['#e11d48','#2563eb','#16a34a','#111111'];
+
+function rr(c,x,y,w,h,r){c.beginPath();c.roundRect(x,y,w,h,r)}
+function btn(p,c,x,y,w,h,label,fn,active){
+  const hv=p.gx>=x&&p.gx<=x+w&&p.gy>=y&&p.gy<=y+h;
+  if(hv)G.hov={key:p.id+label,fn};
+  const prog=hv&&G.key===p.id+label?Math.min(G.t/1.1,1):0;
+  rr(c,x,y,w,h,8);c.fillStyle=active?'#4f8cff':hv?'#3b4a6b':'#26324a';c.fill();
+  if(prog>0){c.fillStyle='rgba(255,255,255,.35)';c.fillRect(x,y+h-5,w*prog,5)}
+  c.fillStyle='#fff';c.font='bold 15px system-ui';c.textAlign='center';c.textBaseline='middle';c.fillText(label,x+w/2,y+h/2);
+}
+function chrome(p,c,title){
+  c.clearRect(0,0,p.pw,p.ph);rr(c,0,0,p.pw,p.ph,16);c.fillStyle='rgba(12,16,26,.9)';c.fill();
+  c.strokeStyle='rgba(120,160,255,.5)';c.lineWidth=2;c.stroke();
+  c.fillStyle='#9db4e0';c.font='bold 14px system-ui';c.textAlign='left';c.textBaseline='top';c.fillText(title,14,12);
+}
+const recenter=()=>{off=rawYaw;mx=0;my=0};
+const panels=[
+{id:'sys',yaw:-62,pitch:6,w:24,h:18,draw(p,c){
+  chrome(p,c,'WORKSPACE');const d=new Date();
+  c.fillStyle='#fff';c.font='bold 54px system-ui';c.textAlign='left';c.textBaseline='alphabetic';
+  c.fillText(d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),14,100);
+  c.fillStyle='#9db4e0';c.font='16px system-ui';c.fillText(d.toLocaleDateString([],{weekday:'long',day:'numeric',month:'short'}),16,128);
+  btn(p,c,14,150,125,40,'Recenter',recenter);
+  btn(p,c,149,150,125,40,pass?'Camera: on':'Camera: off',()=>pass=!pass,pass);
+}},
+{id:'mkt',yaw:-28,pitch:6,w:34,h:22,draw(p,c){
+  const t=tick[ti];chrome(p,c,'MARKETS (demo data)');
+  const a=t.d,mn=Math.min(...a),mx2=Math.max(...a),up=a[a.length-1]>=a[0];
+  c.fillStyle='#fff';c.font='bold 26px system-ui';c.textAlign='left';c.textBaseline='alphabetic';
+  c.fillText(t.n+'  '+a[a.length-1].toFixed(2),14,56);
+  const x0=14,y0=70,cw=p.pw-28,ch=p.ph-130;
+  c.beginPath();a.forEach((v,i)=>{const x=x0+i/(a.length-1)*cw,y=y0+ch-(v-mn)/(mx2-mn||1)*ch;i?c.lineTo(x,y):c.moveTo(x,y)});
+  c.strokeStyle=up?'#22c55e':'#ef4444';c.lineWidth=3;c.stroke();
+  btn(p,c,14,p.ph-48,150,38,'Next ticker',()=>ti=(ti+1)%tick.length);
+}},
+{id:'media',yaw:4,pitch:4,w:46,h:29,draw(p,c){
+  chrome(p,c,'MEDIA');
+  if(hasMedia&&mv.readyState>1){c.drawImage(mv,12,34,p.pw-24,p.ph-100)}
+  else{c.fillStyle='#9db4e0';c.font='18px system-ui';c.textAlign='center';c.textBaseline='middle';
+    c.fillText(hasMedia?'Loading…':'No video. Pick one on the start screen.',p.pw/2,p.ph/2-10)}
+  const y=p.ph-54,bw=130;
+  btn(p,c,12,y,bw,42,mv.paused?'Play':'Pause',()=>{hasMedia&&(mv.paused?mv.play():mv.pause())});
+  btn(p,c,12+bw+10,y,bw,42,'-10s',()=>{mv.currentTime=Math.max(0,mv.currentTime-10)});
+  btn(p,c,12+2*(bw+10),y,bw,42,'+10s',()=>{mv.currentTime+=10});
+  btn(p,c,12+3*(bw+10),y,bw,42,mv.muted?'Unmute':'Mute',()=>{mv.muted=!mv.muted});
+}},
+{id:'sketch',yaw:38,pitch:6,w:32,h:24,draw(p,c){
+  chrome(p,c,'SKETCH');
+  const ax=14,ay=34;c.drawImage(sk,ax,ay);
+  if(pen&&p.gx>=ax&&p.gx<ax+340&&p.gy>=ay&&p.gy<ay+200){sx.fillStyle=penCol;sx.beginPath();sx.arc(p.gx-ax,p.gy-ay,3.5,0,7);sx.fill()}
+  const y=ay+210;
+  btn(p,c,14,y,74,36,pen?'Pen on':'Pen off',()=>pen=!pen,pen);
+  cols.forEach((k,i)=>{const bx=96+i*42;const hv=p.gx>=bx&&p.gx<=bx+36&&p.gy>=y&&p.gy<=y+36;
+    if(hv)G.hov={key:'col'+i,fn:()=>{penCol=k;pen=true}};
+    c.fillStyle=k;rr(c,bx,y,36,36,8);c.fill();if(penCol===k){c.strokeStyle='#fff';c.lineWidth=3;c.stroke()}});
+  btn(p,c,270,y,84,36,'Clear',()=>{sx.fillStyle='#fff';sx.fillRect(0,0,340,200)});
+}}];
+panels.forEach(p=>{p.pw=Math.round(p.w*12.5);p.ph=Math.round(p.h*12.5);p.cv=document.createElement('canvas');p.cv.width=p.pw;p.cv.height=p.ph;p.c=p.cv.getContext('2d');p.gx=p.gy=-1e9});
+sk.width=340;
+
+// ---------- render ----------
+let last=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min((now-last)/1000,.1);last=now;
+  yaw=wrap(rawYaw-off)+mx;pitch=devPitch-(gotOri?0:devPitch)+my;
+  if(gotOri)pitch=Math.max(-80,Math.min(80,devPitch-90+90));
+  // pitch: devPitch is elevation of the camera direction (0 = horizon)
+  G.hov=null;
+  panels.forEach(p=>{
+    const dx=wrap(yaw-p.yaw),dy=pitch-p.pitch;
+    p.gx=Math.abs(dx)<p.w/2&&Math.abs(dy)<p.h/2?(dx/p.w+.5)*p.pw:-1e9;
+    p.gy=p.gx>-1e8?(-dy/p.h+.5)*p.ph:-1e9;
+    p.draw(p,p.c);
+  });
+  if(G.hov&&G.hov.key===G.key){G.t+=dt;if(G.t>=1.1){G.hov.fn();G.t=-0.6}}
+  else{G.key=G.hov?G.hov.key:null;G.t=0}
+  ctx.fillStyle='#05070c';ctx.fillRect(0,0,W,H);
+  const hw=W/2,ppd=hw/85,par=7*D;
+  for(let e=0;e<2;e++){
+    const ex=e*hw;ctx.save();ctx.beginPath();ctx.rect(ex,0,hw,H);ctx.clip();
+    if(pass&&camOK&&vid.videoWidth){
+      const s=Math.max(hw/vid.videoWidth,H/vid.videoHeight),w=vid.videoWidth*s,h=vid.videoHeight*s;
+      ctx.drawImage(vid,ex+(hw-w)/2,(H-h)/2,w,h);
+    }else{const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#16223a');g.addColorStop(1,'#05070c');ctx.fillStyle=g;ctx.fillRect(ex,0,hw,H)}
+    panels.forEach(p=>{
+      const dx=wrap(p.yaw-yaw),dy=p.pitch-pitch;
+      const x=ex+hw/2+dx*ppd+(e?-par:par),y=H/2-dy*ppd,w=p.w*ppd,h=p.h*ppd;
+      if(x+w/2<ex||x-w/2>ex+hw)return;
+      ctx.drawImage(p.cv,x-w/2,y-h/2,w,h);
+    });
+    // reticle
+    const cx=ex+hw/2,cy=H/2;ctx.lineWidth=3*D;
+    ctx.strokeStyle='rgba(255,255,255,.9)';ctx.beginPath();ctx.arc(cx,cy,6*D,0,7);ctx.stroke();
+    if(G.hov&&G.t>0){ctx.strokeStyle='#4f8cff';ctx.beginPath();ctx.arc(cx,cy,12*D,-1.57,-1.57+6.283*Math.min(G.t/1.1,1));ctx.stroke()}
+    ctx.restore();
+  }
+  ctx.fillStyle='#000';ctx.fillRect(hw-D,0,2*D,H);
+}
+
+// ---------- start ----------
+$('go').onclick=async()=>{
+  const msg=$('msg');msg.textContent='';
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){
+      const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted')msg.textContent='Motion access denied; drag to look instead.'}
+  }catch(e){}
+  addEventListener('deviceorientationabsolute',onOri);addEventListener('deviceorientation',e=>{if(!('ondeviceorientationabsolute' in window))onOri(e)});
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});
+    vid.srcObject=s;await vid.play();camOK=true;
+  }catch(e){msg.textContent='Camera unavailable ('+(e&&e.name||'error')+'), using a plain background.';console.error(e)}
+  try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}
+  try{if(navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}
+  $('start').hidden=true;cv.hidden=false;rs();
+  setTimeout(()=>{if(gotOri)off=rawYaw},400);
+  requestAnimationFrame(frame);
+};
+</script></body></html>
